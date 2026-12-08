@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, Plus, Trash2, Save, Play } from 'lucide-react';
+import { CalendarClock, Plus, Trash2, Save, Play, Server, Check } from 'lucide-react';
 import api from '../services/api';
-import { ScheduleConfig } from '../types';
+import { SapSystem, ScheduleConfig } from '../types';
 
 const DAYS = [
   { label: 'Sun', val: 0 },
@@ -15,12 +15,24 @@ const DAYS = [
 
 export const SchedulerPage: React.FC = () => {
   const [cfg, setCfg] = useState<ScheduleConfig | null>(null);
+  const [systems, setSystems] = useState<SapSystem[]>([]);
   const [newTime, setNewTime] = useState('12:00');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    api.get('/scheduler').then((res) => setCfg(res.data.config));
+    Promise.all([api.get('/scheduler'), api.get('/systems')])
+      .then(([schedRes, sysRes]) => {
+        const loadedCfg: ScheduleConfig = schedRes.data.config;
+        setCfg({ ...loadedCfg, systemIds: loadedCfg.systemIds || [] });
+        setSystems(sysRes.data.systems || []);
+      })
+      .catch(() => {
+        api.get('/scheduler').then((res) => {
+          const loadedCfg: ScheduleConfig = res.data.config;
+          setCfg({ ...loadedCfg, systemIds: loadedCfg.systemIds || [] });
+        });
+      });
   }, []);
 
   if (!cfg) return <div className="p-6 text-sm text-stone-500">Loading scheduler configuration...</div>;
@@ -47,12 +59,20 @@ export const SchedulerPage: React.FC = () => {
     setCfg({ ...cfg, executionTimes: cfg.executionTimes.filter((x) => x !== t) });
   };
 
+  const selectedSystems = cfg.systemIds || [];
+
+  const toggleSystem = (systemId: string) => {
+    const exists = selectedSystems.includes(systemId);
+    const next = exists ? selectedSystems.filter((x) => x !== systemId) : [...selectedSystems, systemId];
+    setCfg({ ...cfg, systemIds: next });
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setMsg('');
     try {
-      const res = await api.put('/scheduler', cfg);
-      setCfg(res.data.config);
+      const res = await api.put('/scheduler', { ...cfg, systemIds: selectedSystems });
+      setCfg({ ...res.data.config, systemIds: res.data.config.systemIds || [] });
       setMsg('Schedule saved and reloaded successfully.');
     } catch (err: any) {
       setMsg(err.response?.data?.error || 'Failed to save schedule');
@@ -62,8 +82,20 @@ export const SchedulerPage: React.FC = () => {
   };
 
   const handleRunNow = async () => {
-    await api.post('/executions/run', { tcodes: cfg.selectedTcodes });
-    setMsg('Manual automation execution triggered!');
+    setMsg('');
+    try {
+      await api.post('/executions/run', {
+        tcodes: cfg.selectedTcodes,
+        ...(selectedSystems.length ? { systemIds: selectedSystems } : {}),
+      });
+      setMsg(
+        selectedSystems.length
+          ? `Manual automation execution triggered for ${selectedSystems.join(', ')}!`
+          : 'Manual automation execution triggered!'
+      );
+    } catch (err: any) {
+      setMsg(err.response?.data?.error || 'Failed to trigger automation');
+    }
   };
 
   return (
@@ -110,6 +142,85 @@ export const SchedulerPage: React.FC = () => {
           >
             {cfg.enabled ? 'Enabled' : 'Disabled'}
           </button>
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+              Target SAP Systems
+            </label>
+            {systems.length > 0 && (
+              <div className="flex items-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setCfg({ ...cfg, systemIds: systems.filter((s) => s.isEnabled !== false).map((s) => s.systemId) })}
+                  className="text-[#f05a28] hover:underline font-medium"
+                >
+                  Select All
+                </button>
+                <span className="text-stone-300 dark:text-stone-700">|</span>
+                <button
+                  type="button"
+                  onClick={() => setCfg({ ...cfg, systemIds: [] })}
+                  className="text-stone-500 hover:text-stone-700 dark:hover:text-stone-300 font-medium"
+                >
+                  Use Default
+                </button>
+              </div>
+            )}
+          </div>
+          {systems.length === 0 ? (
+            <div className="p-3 rounded-xl border border-dashed border-stone-200 dark:border-stone-800 text-xs text-stone-500">
+              No SAP systems registered yet. Add one on the SAP Systems page, or leave unselected to use the default backend configuration.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {systems.map((sys) => {
+                const active = selectedSystems.includes(sys.systemId);
+                return (
+                  <button
+                    key={sys._id}
+                    type="button"
+                    onClick={() => toggleSystem(sys.systemId)}
+                    className={`p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-2 ${
+                      active
+                        ? 'border-[#f05a28] bg-brand-50 dark:bg-brand-500/10 text-[#f05a28]'
+                        : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Server className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#f05a28]' : 'text-stone-400'}`} />
+                        <span className={`text-xs font-semibold truncate ${active ? 'text-[#f05a28]' : 'text-stone-800 dark:text-stone-100'}`}>
+                          {sys.systemId}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 font-medium">
+                          {sys.environment}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-1">
+                        {sys.name} • Client {sys.client}
+                      </div>
+                    </div>
+                    <span
+                      className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                        active
+                          ? 'bg-[#f05a28] border-[#f05a28] text-white'
+                          : 'border-stone-300 dark:border-stone-700'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="mt-1.5 text-[11px] text-stone-400">
+            {selectedSystems.length > 0
+              ? `Scheduled runs will execute sequentially on: ${selectedSystems.join(', ')}`
+              : 'No specific system selected — scheduled runs will use the default SAP system.'}
+          </p>
         </div>
 
         <div>

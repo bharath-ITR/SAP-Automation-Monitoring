@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "run-automation": "node src/cli/runOnce.js"
+    "run-automation": "node src/cli/runOnce.js",
+    "build:exe": "node scripts/buildExe.js"
   },
   "dependencies": {
     "archiver": "^7.0.1",
@@ -27,5 +28,8 @@
   },
   "optionalDependencies": {
     "winax": "^3.6.10"
+  },
+  "devDependencies": {
+    "postject": "^1.0.0-alpha.6"
   }
 }

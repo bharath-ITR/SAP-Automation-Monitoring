@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import {
   AlertTriangle,
   Clock,
@@ -11,6 +12,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import api from '../services/api';
+import { RootState } from '../store';
 import { HealthBadge } from '../components/HealthBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { SparklineKpiCard } from '../components/SparklineKpiCard';
@@ -56,6 +58,10 @@ export const DashboardPage: React.FC = () => {
   const [healthTab, setHealthTab] = useState<'All' | 'Recurring' | 'Critical'>('All');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const liveRunning = useSelector((s: RootState) => s.execution.isRunning);
+  const liveCompletedCount = useSelector((s: RootState) => s.execution.completedCount);
+  const prevRunningRef = useRef(liveRunning);
+
   const fetchOverview = useCallback(async () => {
     try {
       const res = await api.get<OverviewResponse>('/dashboard/overview');
@@ -70,9 +76,18 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     fetchOverview();
-    const timer = setInterval(fetchOverview, 15000);
+    const timer = setInterval(fetchOverview, 5 * 60 * 1000);
     return () => clearInterval(timer);
   }, [fetchOverview]);
+
+  useEffect(() => {
+    if (prevRunningRef.current && !liveRunning) {
+      fetchOverview();
+    } else if (liveRunning && liveCompletedCount > 0) {
+      fetchOverview();
+    }
+    prevRunningRef.current = liveRunning;
+  }, [liveRunning, liveCompletedCount, fetchOverview]);
 
   const filteredExecutions = useMemo(() => {
     const all = data?.recentExecutions || [];

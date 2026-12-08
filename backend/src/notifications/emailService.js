@@ -151,70 +151,278 @@ async function sendViaGraph({ recipients, sender, subject, body, contentType = '
   throw lastError || new Error('Failed to send email via Microsoft Graph API.');
 }
 
-function buildEmailHtml({ execution, transactions, topRecurringIssues, dashboardUrl }) {
-  const healthColors = { Red: '#dc2626', Yellow: '#d97706', Green: '#16a34a', Unknown: '#64748b' };
-  const top5Html = formatTop5Html(topRecurringIssues);
+function healthPillStyle(rating) {
+  switch (rating) {
+    case 'Green':
+      return { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0', dot: '#10b981' };
+    case 'Yellow':
+      return { bg: '#fffbeb', text: '#b45309', border: '#fde68a', dot: '#f59e0b' };
+    case 'Red':
+      return { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca', dot: '#dc2626' };
+    default:
+      return { bg: '#f4f4f5', text: '#52525b', border: '#e4e4e7', dot: '#71717a' };
+  }
+}
 
+function buildEmailHtml({ execution, transactions = [], topRecurringIssues = [], dashboardUrl, attachments = [] }) {
+  const overall = execution.overallHealth || 'Unknown';
+  const pill = healthPillStyle(overall);
+  const top5Html = formatTop5Html(topRecurringIssues);
+  const durationSec = Math.round((execution.durationMs || 0) / 1000);
+  const failedOrCancelled = (execution.failedTransactions || 0) + (execution.cancelledTransactions || 0);
+  const startedLabel = execution.startedAt ? new Date(execution.startedAt).toLocaleString() : new Date().toLocaleString();
+
+  // Build Critical / Recurring / Warning issue cards
   const issueCards = [];
   for (const t of transactions) {
     const problemFindings = (t.findings || []).filter((f) => f.severity !== 'Green' || f.recurring);
     if (problemFindings.length > 0) {
       for (const f of problemFindings) {
         const isRec = Boolean(f.recurring);
-        const bg = isRec ? '#fef2f2' : f.severity === 'Red' ? '#fff5f5' : '#fffbeb';
-        const border = isRec || f.severity === 'Red' ? '#dc2626' : '#d97706';
-        const badgeBg = isRec || f.severity === 'Red' ? '#dc2626' : '#d97706';
-        const badgeText = isRec ? `RECURRING (${f.recurringDays}d) - RED` : f.severity.toUpperCase();
+        const isRed = isRec || f.severity === 'Red';
+        const bg = isRec ? '#fef2f2' : isRed ? '#fff5f5' : '#fffbeb';
+        const borderLeft = isRed ? '#dc2626' : '#d97706';
+        const borderOuter = isRec ? '#fca5a5' : isRed ? '#fecaca' : '#fde68a';
+        const badgeBg = isRed ? '#dc2626' : '#d97706';
+        const badgeText = isRec ? `RECURRING (${f.recurringDays}d) &bull; RED` : f.severity.toUpperCase();
         const act = f.correctiveAction || f.action;
 
         issueCards.push(`
-          <div style="border-left:4px solid ${border};background:${bg};padding:12px 14px;border-radius:6px;margin-bottom:10px;">
-            <div>
-              <span style="display:inline-block;padding:2px 8px;border-radius:4px;background:${badgeBg};color:#ffffff;font-size:11px;font-weight:bold;margin-right:6px;">${escapeHtml(badgeText)}</span>
-              <strong style="color:#0f172a;">${escapeHtml(t.tcode)}</strong> —
-              <span style="font-weight:${isRec ? '700' : '600'};color:${isRec ? '#dc2626' : '#0f172a'};">${escapeHtml(f.message)}</span>
-            </div>
-            ${f.errorMessage && f.errorMessage !== f.message ? `<div style="margin-top:5px;font-size:12px;color:#991b1b;"><strong>SAP Error:</strong> ${escapeHtml(f.errorMessage)}</div>` : ''}
-            ${f.rootCause ? `<div style="margin-top:3px;font-size:12px;color:#334155;"><strong>Likely Root Cause:</strong> ${escapeHtml(f.rootCause)}</div>` : ''}
-            ${act ? `<div style="margin-top:3px;font-size:12px;color:#0f172a;"><strong>Corrective Action:</strong> ${escapeHtml(act)}</div>` : ''}
-          </div>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:10px;background-color:${bg};border:1px solid ${borderOuter};border-left:4px solid ${borderLeft};border-radius:8px;">
+            <tr>
+              <td style="padding:12px 14px;font-family:'Segoe UI',Arial,sans-serif;">
+                <div style="margin-bottom:4px;">
+                  <span style="display:inline-block;padding:2px 8px;border-radius:4px;background-color:${badgeBg};color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.4px;vertical-align:middle;margin-right:6px;">${badgeText}</span>
+                  <span style="display:inline-block;padding:2px 7px;border-radius:4px;background-color:#18181b;color:#ffffff;font-family:Consolas,'Courier New',monospace;font-size:11px;font-weight:700;vertical-align:middle;margin-right:6px;">${escapeHtml(t.tcode)}</span>
+                  <span style="font-weight:${isRec ? '700' : '600'};font-size:13px;color:${isRed ? '#991b1b' : '#18181b'};vertical-align:middle;">${escapeHtml(f.message)}</span>
+                </div>
+                ${
+                  f.errorMessage && f.errorMessage !== f.message
+                    ? `<div style="margin-top:6px;font-size:12px;line-height:1.45;color:#991b1b;"><strong style="color:#7f1d1d;">SAP Error:</strong> ${escapeHtml(f.errorMessage)}</div>`
+                    : ''
+                }
+                ${
+                  f.rootCause
+                    ? `<div style="margin-top:4px;font-size:12px;line-height:1.45;color:#3f3f46;"><strong style="color:#18181b;">Likely Root Cause:</strong> ${escapeHtml(f.rootCause)}</div>`
+                    : ''
+                }
+                ${
+                  act
+                    ? `<div style="margin-top:4px;font-size:12px;line-height:1.45;color:#18181b;"><strong>Recommended Action:</strong> ${escapeHtml(act)}</div>`
+                    : ''
+                }
+              </td>
+            </tr>
+          </table>
         `);
       }
     } else if (t.healthRating === 'Red' || t.status === 'Failed' || t.status === 'Cancelled') {
       issueCards.push(`
-        <div style="border-left:4px solid #dc2626;background:#fff5f5;padding:12px 14px;border-radius:6px;margin-bottom:10px;">
-          <div>
-            <span style="display:inline-block;padding:2px 8px;border-radius:4px;background:#dc2626;color:#ffffff;font-size:11px;font-weight:bold;margin-right:6px;">${escapeHtml(t.status.toUpperCase())}</span>
-            <strong>${escapeHtml(t.tcode)}</strong> — ${escapeHtml(t.errorMessage || (t.summaryText || '').split('\n')[0])}
-          </div>
-        </div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:10px;background-color:#fff5f5;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;">
+          <tr>
+            <td style="padding:12px 14px;font-family:'Segoe UI',Arial,sans-serif;">
+              <span style="display:inline-block;padding:2px 8px;border-radius:4px;background-color:#dc2626;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.4px;vertical-align:middle;margin-right:6px;">${escapeHtml(t.status.toUpperCase())}</span>
+              <span style="display:inline-block;padding:2px 7px;border-radius:4px;background-color:#18181b;color:#ffffff;font-family:Consolas,'Courier New',monospace;font-size:11px;font-weight:700;vertical-align:middle;margin-right:6px;">${escapeHtml(t.tcode)}</span>
+              <span style="font-weight:600;font-size:13px;color:#991b1b;vertical-align:middle;">${escapeHtml(t.errorMessage || (t.summaryText || '').split('\n')[0])}</span>
+            </td>
+          </tr>
+        </table>
       `);
     }
   }
 
-  return `<!DOCTYPE html>
-<html>
-<body style="font-family:Segoe UI,Arial,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:20px;">
-  <div style="max-width:900px;margin:0 auto;">
-    ${top5Html}
-    <div style="background:#0f172a;color:#ffffff;padding:18px 22px;border-radius:8px;margin-bottom:18px;">
-      <h2 style="margin:0 0 8px 0;">SAP Automation Execution Summary</h2>
-      <div style="font-size:13px;line-height:1.6;">
-        <strong>Execution ID:</strong> ${escapeHtml(execution.executionCode)} &nbsp;|&nbsp;
-        <strong>SAP System:</strong> ${escapeHtml(execution.systemId)} (${escapeHtml(execution.environment)})<br/>
-        <strong>Status:</strong> ${escapeHtml(execution.status)} &nbsp;|&nbsp;
-        <strong>Overall Health:</strong> <span style="color:${healthColors[execution.overallHealth] || '#fff'};font-weight:bold;">${escapeHtml(execution.overallHealth)} (${execution.healthScorePercent}%)</span><br/>
-        <strong>Transactions:</strong> ${execution.successfulTransactions} Success / ${execution.failedTransactions} Failed / ${execution.cancelledTransactions} Cancelled (Total: ${execution.totalTransactions}) &nbsp;|&nbsp;
-        <strong>Duration:</strong> ${Math.round((execution.durationMs || 0) / 1000)}s<br/>
-        <strong>Dashboard:</strong> <a href="${escapeHtml(dashboardUrl)}" style="color:#93c5fd;">${escapeHtml(dashboardUrl)}</a>
-      </div>
-    </div>
+  // Build compact Transaction Overview Table
+  const txRowsHtml = transactions
+    .map((t, idx) => {
+      const p = healthPillStyle(t.healthRating);
+      const sec = Math.round((t.durationMs || 0) / 1000);
+      const rowBg = idx % 2 === 0 ? '#ffffff' : '#fafaf9';
+      const hasRec = (t.findings || []).some((f) => f.recurring);
+      return `
+      <tr style="background-color:${hasRec ? '#fef2f2' : rowBg};border-bottom:1px solid #f4f4f5;">
+        <td style="padding:8px 10px;font-family:Consolas,'Courier New',monospace;font-weight:700;font-size:12px;color:#f05a28;white-space:nowrap;">
+          ${escapeHtml(t.tcode)}
+          ${hasRec ? '<span style="display:inline-block;margin-left:4px;padding:1px 5px;border-radius:3px;background-color:#dc2626;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:9px;font-weight:700;">REC</span>' : ''}
+        </td>
+        <td style="padding:8px 10px;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#27272a;">${escapeHtml(t.tcodeName || t.tcode)}</td>
+        <td style="padding:8px 10px;font-family:'Segoe UI',Arial,sans-serif;font-size:11px;color:#52525b;">${escapeHtml(t.status)}</td>
+        <td style="padding:8px 10px;font-family:'Segoe UI',Arial,sans-serif;">
+          <span style="display:inline-block;padding:2px 8px;border-radius:999px;background-color:${p.bg};color:${p.text};border:1px solid ${p.border};font-size:10px;font-weight:700;">${escapeHtml(t.healthRating || 'Unknown')}</span>
+        </td>
+        <td align="right" style="padding:8px 10px;font-family:Consolas,'Courier New',monospace;font-size:11px;color:#71717a;">${sec}s</td>
+      </tr>`;
+    })
+    .join('');
 
-    <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:18px;">
-      <h3 style="margin:0 0 12px 0;color:#0f172a;">Critical Issues, Recurring Alerts &amp; Error Details</h3>
-      ${issueCards.length ? issueCards.join('') : '<p style="color:#16a34a;font-weight:600;">No critical or warning issues detected during this execution.</p>'}
-    </div>
-  </div>
+  const attachmentNote = attachments.length
+    ? `Attached files: ${attachments.map((a) => escapeHtml(a.filename)).join(' &bull; ')}`
+    : 'Full tabular details available in the live dashboard.';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAP Health Report - ${escapeHtml(execution.executionCode)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f5f4;color:#18181b;font-family:'Segoe UI',Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f5f4;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <!-- Main Container -->
+        <table role="presentation" width="720" cellpadding="0" cellspacing="0" border="0" style="max-width:720px;width:100%;background-color:#ffffff;border:1px solid #e7e5e4;border-radius:14px;overflow:hidden;">
+          <!-- Top Brand Banner -->
+          <tr>
+            <td style="background-color:#18181b;padding:20px 26px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <span style="display:inline-block;padding:4px 9px;border-radius:6px;background-color:#f05a28;color:#ffffff;font-weight:700;font-size:11px;letter-spacing:0.5px;margin-right:8px;vertical-align:middle;">SAP</span>
+                    <span style="color:#ffffff;font-size:17px;font-weight:700;letter-spacing:-0.2px;vertical-align:middle;">sapmonitor.io</span>
+                    <div style="margin-top:5px;color:#a1a1aa;font-size:12px;">
+                      Automated SAP Health Report &bull; <strong style="color:#f4f4f5;">${escapeHtml(execution.systemId)}</strong> (${escapeHtml(execution.environment)})
+                    </div>
+                  </td>
+                  <td align="right" style="vertical-align:middle;">
+                    <span style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:${pill.bg};color:${pill.text};border:1px solid ${pill.border};font-size:12px;font-weight:700;">
+                      ${escapeHtml(overall.toUpperCase())} &bull; ${execution.healthScorePercent ?? 0}%
+                    </span>
+                    <div style="margin-top:6px;font-family:Consolas,'Courier New',monospace;font-size:11px;color:#a1a1aa;">
+                      ${escapeHtml(execution.executionCode)}
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Accent Hairline -->
+          <tr>
+            <td style="height:3px;background-color:#f05a28;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+
+          <!-- Body Content -->
+          <tr>
+            <td style="padding:24px 26px;">
+              <!-- 1. TOP 5 RECURRING PROBLEMS (Always first, at the beginning of the email) -->
+              ${top5Html}
+
+              <!-- 2. Executive KPI Cards -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:20px;">
+                <tr>
+                  <td width="25%" style="padding-right:6px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;">
+                      <tr>
+                        <td style="padding:12px 14px;">
+                          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Health Score</div>
+                          <div style="margin-top:4px;font-size:22px;font-weight:700;color:${pill.text};">${execution.healthScorePercent ?? 0}%</div>
+                          <div style="margin-top:2px;font-size:11px;color:#71717a;">${escapeHtml(execution.status)}</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td width="25%" style="padding:0 4px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;">
+                      <tr>
+                        <td style="padding:12px 14px;">
+                          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Passed</div>
+                          <div style="margin-top:4px;font-size:22px;font-weight:700;color:#047857;">${execution.successfulTransactions || 0} <span style="font-size:13px;font-weight:500;color:#71717a;">/ ${execution.totalTransactions || 0}</span></div>
+                          <div style="margin-top:2px;font-size:11px;color:#71717a;">Transactions OK</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td width="25%" style="padding:0 4px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;">
+                      <tr>
+                        <td style="padding:12px 14px;">
+                          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Fail / Cancel</div>
+                          <div style="margin-top:4px;font-size:22px;font-weight:700;color:${failedOrCancelled > 0 ? '#dc2626' : '#18181b'};">${failedOrCancelled}</div>
+                          <div style="margin-top:2px;font-size:11px;color:#71717a;">${execution.warningsCount || 0} warning(s)</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td width="25%" style="padding-left:6px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;">
+                      <tr>
+                        <td style="padding:12px 14px;">
+                          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Duration</div>
+                          <div style="margin-top:4px;font-size:22px;font-weight:700;color:#18181b;">${durationSec}s</div>
+                          <div style="margin-top:2px;font-size:11px;color:#71717a;">SAP GUI sweep</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Metadata + CTA Row -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:24px;background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:10px;">
+                <tr>
+                  <td style="padding:12px 16px;font-size:12px;color:#52525b;vertical-align:middle;">
+                    <div><strong style="color:#18181b;">Executed:</strong> ${escapeHtml(startedLabel)}</div>
+                    <div style="margin-top:2px;"><strong style="color:#18181b;">Trigger:</strong> ${escapeHtml((execution.triggerType || 'manual').toUpperCase())} &bull; <strong style="color:#18181b;">System:</strong> ${escapeHtml(execution.systemId)}</div>
+                  </td>
+                  <td align="right" style="padding:12px 16px;vertical-align:middle;">
+                    <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;padding:9px 16px;border-radius:8px;background-color:#f05a28;color:#ffffff;font-size:12px;font-weight:700;text-decoration:none;">
+                      Open in Dashboard &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- 3. Critical Issues, Recurring Alerts & Structured Error Details -->
+              <div style="margin-bottom:24px;">
+                <div style="font-size:14px;font-weight:700;color:#18181b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e7e5e4;">
+                  Critical Issues, Recurring Alerts &amp; Error Details
+                </div>
+                ${
+                  issueCards.length
+                    ? issueCards.join('')
+                    : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;">
+                        <tr><td style="padding:14px 16px;font-size:13px;font-weight:600;color:#166534;">All monitored SAP checks passed with no critical or warning findings.</td></tr>
+                      </table>`
+                }
+              </div>
+
+              <!-- 4. Transaction Health Overview Table -->
+              ${
+                transactions.length
+                  ? `
+              <div style="margin-bottom:8px;">
+                <div style="font-size:14px;font-weight:700;color:#18181b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e7e5e4;">
+                  Transaction Execution Breakdown (${transactions.length})
+                </div>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e7e5e4;border-radius:8px;border-collapse:collapse;overflow:hidden;">
+                  <thead>
+                    <tr style="background-color:#fafaf9;border-bottom:1px solid #e7e5e4;">
+                      <th align="left" style="padding:8px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">T-Code</th>
+                      <th align="left" style="padding:8px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Transaction</th>
+                      <th align="left" style="padding:8px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Status</th>
+                      <th align="left" style="padding:8px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Health</th>
+                      <th align="right" style="padding:8px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#71717a;">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>${txRowsHtml}</tbody>
+                </table>
+              </div>`
+                  : ''
+              }
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color:#fafaf9;border-top:1px solid #e7e5e4;padding:14px 26px;font-size:11px;color:#71717a;">
+              <div>${attachmentNote}</div>
+              <div style="margin-top:4px;color:#a1a1aa;">Sent automatically by <strong>sapmonitor.io</strong> via Microsoft Graph (${escapeHtml(env.mail.senderAddress || 'noreply@itradiant.com')})</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`;
 }
@@ -237,12 +445,18 @@ async function sendExecutionEmail({ execution, transactions, reports, config, to
     top5 = detected.top5;
   }
 
-  const dashboardUrl = `${env.frontendUrl}/executions/${execution._id}`;
-  const subject = `SAP Health Report [${execution.systemId}] ${new Date(execution.startedAt).toLocaleString()} - ${execution.overallHealth} (${execution.status})`;
-  const body = buildEmailHtml({ execution, transactions, topRecurringIssues: top5, dashboardUrl });
-
   const selected = selectAttachments(reports);
   const attachmentPaths = selected.map((r) => r.filePath);
+
+  const dashboardUrl = `${env.frontendUrl}/executions/${execution._id}`;
+  const subject = `SAP Health Report [${execution.systemId}] ${new Date(execution.startedAt).toLocaleString()} - ${execution.overallHealth} (${execution.status})`;
+  const body = buildEmailHtml({
+    execution,
+    transactions,
+    topRecurringIssues: top5,
+    dashboardUrl,
+    attachments: selected,
+  });
 
   let status = 'Sent';
   let errorMessage = '';
@@ -282,4 +496,5 @@ module.exports = {
   sendExecutionEmail,
   sendViaGraph,
   getGraphAccessToken,
+  buildEmailHtml,
 };

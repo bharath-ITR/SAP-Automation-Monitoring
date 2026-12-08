@@ -104,7 +104,7 @@ export const MainLayout: React.FC = () => {
   const currentTitle = ROUTE_TITLES[baseRoute] || 'Details';
 
   return (
-    <div className="min-h-screen flex bg-[#f7f7f6] dark:bg-[#0e0e10] text-stone-900 dark:text-stone-100 transition-colors duration-300">
+    <div className="h-screen overflow-hidden flex bg-[#f7f7f6] dark:bg-[#0e0e10] text-stone-900 dark:text-stone-100 transition-colors duration-300">
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
@@ -115,11 +115,11 @@ export const MainLayout: React.FC = () => {
 
       {/* Sidebar matching reference video */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-60 bg-[#fcfcfb] dark:bg-[#131315] border-r border-stone-200/80 dark:border-stone-800/80 transform transition-transform duration-300 ease-out lg:translate-x-0 lg:static flex flex-col shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-60 bg-[#fcfcfb] dark:bg-[#131315] border-r border-stone-200/80 dark:border-stone-800/80 transform transition-transform duration-300 ease-out lg:translate-x-0 lg:static lg:h-full flex flex-col shrink-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-14 flex items-center justify-between px-4 border-b border-stone-200/70 dark:border-stone-800/80">
+        <div className="h-16 shrink-0 flex items-center justify-between px-4 border-b border-stone-200/70 dark:border-stone-800/80">
           <div
             onClick={() => navigate('/')}
             className="flex items-center gap-2.5 cursor-pointer group"
@@ -249,8 +249,8 @@ export const MainLayout: React.FC = () => {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 bg-[#f7f7f6]/85 dark:bg-[#0e0e10]/85 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800/80 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30">
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
+        <header className="h-16 shrink-0 bg-[#f7f7f6]/85 dark:bg-[#0e0e10]/85 backdrop-blur-md border-b border-stone-200/70 dark:border-stone-800/80 px-4 lg:px-8 flex items-center justify-between sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
               className="lg:hidden p-1.5 rounded-lg hover:bg-stone-200/60 dark:hover:bg-stone-800"

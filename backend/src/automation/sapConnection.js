@@ -1,5 +1,6 @@
 const { execFileSync, spawn } = require('child_process');
 const logger = require('../utils/logger');
+const { minimizeSapLogonWindow } = require('./windowHelper');
 
 let winax = null;
 try {
@@ -22,6 +23,33 @@ try {
  */
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Determine whether an error or message indicates a disconnected/crashed SAP GUI COM session.
+ * @param {any} err
+ * @returns {boolean}
+ */
+function isSessionDeadError(err) {
+  const msg = err && typeof err === 'object' && 'message' in err ? err.message : err;
+  return /0x800706ba|0x80010108|0x800706be|RPC server|remote procedure call failed|disconnected|Unknown name: findById/i.test(
+    String(msg || '')
+  );
+}
+
+/**
+ * Check whether the SAP GUI session still responds to findById('wnd[0]').
+ * @param {any} session
+ * @returns {boolean}
+ */
+function isSessionAlive(session) {
+  if (!session) return false;
+  try {
+    session.findById('wnd[0]');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const typeCache = new WeakMap();
@@ -133,6 +161,7 @@ async function getEngine(saplogonPath, timeoutSec = 90) {
       detached: true,
       stdio: 'ignore',
       shell: false,
+      windowsHide: true,
     });
     child.unref();
   }
@@ -140,8 +169,11 @@ async function getEngine(saplogonPath, timeoutSec = 90) {
   const end = Date.now() + timeoutSec * 1000;
   let lastErr = null;
   while (Date.now() < end) {
+    minimizeSapLogonWindow();
     try {
-      return getSapGuiScriptingEngine();
+      const engine = getSapGuiScriptingEngine();
+      minimizeSapLogonWindow();
+      return engine;
     } catch (err) {
       lastErr = err;
       await sleep(1500);
@@ -188,6 +220,8 @@ module.exports = {
   sleep,
   ga,
   comToArray,
+  isSessionDeadError,
+  isSessionAlive,
   getSapGuiScriptingEngine,
   connectExistingSap,
   isProcessRunning,

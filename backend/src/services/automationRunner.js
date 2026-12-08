@@ -11,7 +11,8 @@ const Screenshot = require('../models/Screenshot');
 const Report = require('../models/Report');
 const ExecutionLog = require('../models/ExecutionLog');
 const { sapLogin, sapLogoff } = require('../automation/sapLogin');
-const { connectExistingSap } = require('../automation/sapConnection');
+const { connectExistingSap, isSessionDeadError, isSessionAlive } = require('../automation/sapConnection');
+const { sendSessionToBackground } = require('../automation/windowHelper');
 const { recover, walk } = require('../automation/sapNavigation');
 const { ScreenshotSession } = require('../automation/screenshotCapture');
 const { executeTransaction } = require('../automation/transactionExecutor');
@@ -19,7 +20,7 @@ const { TRANSACTION_ORDER } = require('../automation/transactions');
 const { evaluateOverall, computeHealthScore } = require('../automation/healthEvaluator');
 const { generateAllReports } = require('../automation/reportGenerator');
 const { sendExecutionEmail } = require('../notifications/emailService');
-const { detectRecurringIssues, enrichFindingsWithRecurrence } = require('./recurringIssueDetector');
+const { detectRecurringIssues, invalidateRecurringCache, enrichFindingsWithRecurrence } = require('./recurringIssueDetector');
 const { decryptSecret } = require('../utils/secretCrypto');
 const realtime = require('./realtimeService');
 
@@ -119,12 +120,11 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
   };
 
   let session = null;
+  let sessionRefs = [];
   let openedByUs = false;
   const txResultsForReport = [];
 
-  try {
-    await emitLog('SYSTEM', 'info', `Starting execution ${executionCode} for ${sapSystem.systemId}`);
-
+  const acquireSession = async () => {
     if (env.sap.autoLogin) {
       const customPassword = decryptSecret(sapSystem.sapPasswordEncrypted);
       const loginRes = await sapLogin({
@@ -137,6 +137,7 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
         language: sapSystem.language || env.sap.language,
       });
       session = loginRes.session;
+      sessionRefs = loginRes._refs || [];
       openedByUs = loginRes.openedByUs;
       execution.sapInfo = loginRes.systemInfo;
       sapSystem.connectionStatus = 'Connected';
@@ -147,8 +148,15 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
       sapSystem.connectionStatus = 'Connected';
       await sapSystem.save();
     }
-
     await recover(session);
+    sendSessionToBackground(session);
+    return session;
+  };
+
+  try {
+    await emitLog('SYSTEM', 'info', `Starting execution ${executionCode} for ${sapSystem.systemId}`);
+    await acquireSession();
+
     const dateFmt = env.sap.dateFormat || '%d.%m.%Y';
     const shots = new ScreenshotSession({
       enabled: config?.screenshotsEnabled ?? env.output.screenshotsEnabled,
@@ -191,7 +199,12 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
         requestPhrase: phrase,
       });
 
-      const txOut = await executeTransaction({
+      if (!isSessionAlive(session)) {
+        await emitLog(upper, 'warn', 'SAP GUI session disconnected; reconnecting before transaction...');
+        await acquireSession();
+      }
+
+      let txOut = await executeTransaction({
         key,
         session,
         phrase,
@@ -199,6 +212,19 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
         shots,
         onLog: (tc, lvl, msg) => emitLog(tc, lvl, msg, txExec._id),
       });
+
+      if (txOut.status === 'Failed' && isSessionDeadError(txOut.errorMessage)) {
+        await emitLog(upper, 'warn', `SAP GUI RPC disconnected (${txOut.errorMessage}); reconnecting and retrying ${upper}...`);
+        await acquireSession();
+        txOut = await executeTransaction({
+          key,
+          session,
+          phrase,
+          dateFmt,
+          shots,
+          onLog: (tc, lvl, msg) => emitLog(tc, lvl, msg, txExec._id),
+        });
+      }
 
       // Persist screenshots
       const savedShotIds = [];
@@ -315,6 +341,7 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
     const { recurringMap, top5: topRecurringIssues } = await detectRecurringIssues({
       systemId: sapSystem.systemId,
       lookbackDays: 7,
+      forceRefresh: true,
     });
 
     if (recurringMap.size > 0) {
@@ -464,12 +491,53 @@ async function runAutomation({ triggerType = 'manual', triggeredBy = 'admin', sy
     if (env.sap.logoffWhenDone && session) {
       await sapLogoff(session, openedByUs);
     }
+    sessionRefs = [];
     activeLock = false;
+    invalidateRecurringCache();
   }
+}
+
+/**
+ * Execute automation sequentially across one or more SAP systems (or the default system if none specified).
+ */
+async function runAutomationForSystems({
+  triggerType = 'manual',
+  triggeredBy = 'admin',
+  systemId = null,
+  systemIds = null,
+  tcodes = null,
+  phrase = 'today',
+} = {}) {
+  const targets =
+    Array.isArray(systemIds) && systemIds.length
+      ? [...new Set(systemIds.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))]
+      : [systemId || null];
+
+  const results = [];
+  for (const targetId of targets) {
+    try {
+      const exec = await runAutomation({
+        triggerType,
+        triggeredBy,
+        systemId: targetId,
+        tcodes,
+        phrase,
+      });
+      results.push(exec);
+    } catch (err) {
+      logger.error('System automation failed in multi-system run', {
+        systemId: targetId || 'DEFAULT',
+        error: err.message,
+      });
+      if (targets.length === 1) throw err;
+    }
+  }
+  return results;
 }
 
 module.exports = {
   runAutomation,
+  runAutomationForSystems,
   isAutomationRunning,
   ensureDefaultSystem,
 };

@@ -21,6 +21,8 @@ async function updateScheduleConfig(req, res, next) {
       daysOfWeek,
       startDate,
       endDate,
+      systemIds,
+      systemId,
       selectedTcodes,
       screenshotsEnabled,
       shotPages,
@@ -36,6 +38,12 @@ async function updateScheduleConfig(req, res, next) {
     if (Array.isArray(daysOfWeek)) cfg.daysOfWeek = daysOfWeek;
     if (startDate !== undefined) cfg.startDate = startDate ? new Date(startDate) : null;
     if (endDate !== undefined) cfg.endDate = endDate ? new Date(endDate) : null;
+    if (Array.isArray(systemIds)) {
+      cfg.systemIds = [...new Set(systemIds.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))];
+    } else if (systemId !== undefined) {
+      const clean = String(systemId || '').trim().toUpperCase();
+      cfg.systemIds = clean ? [clean] : [];
+    }
     if (Array.isArray(selectedTcodes) && selectedTcodes.length) cfg.selectedTcodes = selectedTcodes;
     if (screenshotsEnabled !== undefined) cfg.screenshotsEnabled = Boolean(screenshotsEnabled);
     if (shotPages !== undefined) cfg.shotPages = Math.max(1, Number(shotPages));

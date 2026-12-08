@@ -1,0 +1,42 @@
+{
+  "name": "sap-monitoring-platform-desktop",
+  "version": "1.0.0",
+  "description": "SAP Monitoring Platform Desktop App (Electron + System Tray)",
+  "main": "main.js",
+  "scripts": {
+    "prepare-assets": "node scripts/prepareAssets.js",
+    "start": "node scripts/prepareAssets.js && electron .",
+    "build": "node scripts/prepareAssets.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.itradiant.sapmonitoring",
+    "productName": "SAP Monitoring Platform",
+    "directories": {
+      "output": "../dist-desktop"
+    },
+    "files": [
+      "main.js",
+      "assets/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "SAP-Monitoring-Platform.exe"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 const fs = require('fs');
-const { sleep, ga, comToArray } = require('./sapConnection');
+const { sleep, ga, comToArray, isSessionDeadError } = require('./sapConnection');
 const { walk, roots, statusMessage } = require('./sapNavigation');
 
 const MAX_ROWS = Math.max(50, Number(process.env.SAP_MAX_ROWS || 300));
@@ -199,8 +199,10 @@ async function readResult(session, headerHint, onSnap = null) {
     try {
       grids = await readGrids(session);
       lines = await readLines(session, grids);
-      break;
-    } catch {
+      if (grids.length || lines.length || attempt === 2) break;
+      await sleep(1500);
+    } catch (err) {
+      if (isSessionDeadError(err)) throw err;
       await sleep(1500);
     }
   }

@@ -19,6 +19,10 @@ const automationConfigSchema = new mongoose.Schema(
     },
     startDate: { type: Date, default: null },
     endDate: { type: Date, default: null },
+    systemIds: {
+      type: [String], // Target SAP System IDs (empty = default system)
+      default: [],
+    },
     selectedTcodes: {
       type: [String],
       default: [

@@ -4,6 +4,7 @@ const { spawn } = require('child_process');
 const env = require('../config/env');
 const logger = require('../utils/logger');
 const { winax, getEngine, sleep } = require('./sapConnection');
+const { minimizeSapLogonWindow, sendSessionToBackground } = require('./windowHelper');
 
 let popupWatcherInterval = null;
 
@@ -235,13 +236,18 @@ async function sapLogin(sapCfg = {}) {
 
   // Fuzzy-match SAP Logon entry name against SAPUILandscape.xml if needed
   const { entries: landscapeNames, servers: landscapeServers } = readLandscapeInfo();
+  const normEntry = (s) => String(s || '').toLowerCase().replace(/[\s_-]+/g, '');
   let targetEntry = cfg.logonEntry;
   if (!cfg.connectionString && landscapeNames.length && !landscapeNames.includes(targetEntry)) {
     const exactCI = landscapeNames.filter((n) => n.toLowerCase() === targetEntry.toLowerCase());
+    const exactNorm = landscapeNames.filter((n) => normEntry(n) === normEntry(targetEntry));
     const partial = landscapeNames.filter(
-      (n) => n.toLowerCase().includes(targetEntry.toLowerCase()) || targetEntry.toLowerCase().includes(n.toLowerCase())
+      (n) =>
+        n.toLowerCase().includes(targetEntry.toLowerCase()) ||
+        targetEntry.toLowerCase().includes(n.toLowerCase()) ||
+        normEntry(n).includes(normEntry(targetEntry))
     );
-    const near = exactCI.length ? exactCI : partial;
+    const near = exactCI.length ? exactCI : exactNorm.length ? exactNorm : partial;
     if (near.length === 1) {
       logger.info(`SAP Logon entry '${targetEntry}' matched landscape entry '${near[0]}'.`);
       targetEntry = near[0];
@@ -271,6 +277,7 @@ async function sapLogin(sapCfg = {}) {
             session: existing,
             openedByUs: false,
             systemInfo: extractSystemInfo(existing),
+            _refs: [app, c],
           };
         }
       }
@@ -324,7 +331,15 @@ async function sapLogin(sapCfg = {}) {
 
   if (!session) {
     const hint = landscapeNames.length ? ` Entries found in SAP Logon: ${landscapeNames.join(', ')}` : '';
-    throw new Error((lastErr ? lastErr.message : `Could not open SAP connection '${targetEntry}'.`) + hint);
+    const extra =
+      lastErr && String(lastErr.message || '').includes('Sapgui Component')
+        ? ' Check that the SAP Logon entry name matches SAP GUI on this PC, SAP GUI Scripting is enabled (Options > Accessibility & Scripting), and local.exe & saplogon.exe run at the same privilege level (not one as Admin).'
+        : '';
+    throw new Error(
+      (lastErr ? `Failed opening '${targetEntry}': ${lastErr.message}` : `Could not open SAP connection '${targetEntry}'.`) +
+        extra +
+        hint
+    );
   }
 
   await waitSession(session);
@@ -335,6 +350,7 @@ async function sapLogin(sapCfg = {}) {
       session,
       openedByUs: true,
       systemInfo: extractSystemInfo(session),
+      _refs: [app, conn],
     };
   }
 
@@ -375,7 +391,8 @@ async function sapLogin(sapCfg = {}) {
 
     const info = extractSystemInfo(session);
     logger.info('SAP login successful', info);
-    return { session, openedByUs: true, systemInfo: info };
+    sendSessionToBackground(session);
+    return { session, openedByUs: true, systemInfo: info, _refs: [app, conn] };
   } catch (err) {
     try {
       conn.CloseConnection();
@@ -427,6 +444,7 @@ async function sapLogoff(session, openedByUs) {
   } catch (err) {
     logger.warn('Could not close SAP connection cleanly; it will time out on its own.', { error: err.message });
   }
+  minimizeSapLogonWindow();
 }
 
 module.exports = {

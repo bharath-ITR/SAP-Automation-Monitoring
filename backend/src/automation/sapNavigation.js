@@ -1,4 +1,5 @@
-const { sleep, ga, comToArray } = require('./sapConnection');
+const { sleep, ga, comToArray, isSessionDeadError } = require('./sapConnection');
+const logger = require('../utils/logger');
 
 const INPUT_TYPES = new Set(['GuiTextField', 'GuiCTextField']);
 const ALL_INPUT_TYPES = new Set(['GuiTextField', 'GuiCTextField', 'GuiComboBox']);
@@ -88,7 +89,10 @@ function roots(session) {
   for (const w of ['wnd[1]', 'wnd[0]']) {
     try {
       out.push(session.findById(w));
-    } catch {
+    } catch (err) {
+      if (isSessionDeadError(err)) {
+        throw err;
+      }
       // not open
     }
   }
@@ -102,12 +106,18 @@ async function openTcode(session, tcode) {
   session.findById('wnd[0]/tbar[0]/okcd').text = '/n' + tcode;
   session.findById('wnd[0]').sendVKey(0);
   await waitReady(session);
-  // Accept start-up popup if one appears
+  // Accept start-up popup if one appears (never confirm a Log Off dialog)
   try {
-    session.findById('wnd[1]');
-    session.findById('wnd[1]').sendVKey(0);
+    const pop = session.findById('wnd[1]');
+    const popTitle = String(await ga(pop, 'Text', ''));
+    if (/log\s*off|exit/i.test(popTitle)) {
+      pop.sendVKey(12);
+    } else {
+      pop.sendVKey(0);
+    }
     await waitReady(session);
-  } catch {
+  } catch (err) {
+    if (isSessionDeadError(err)) throw err;
     // no popup
   }
 }
@@ -188,6 +198,17 @@ async function getInputs(root) {
   return out;
 }
 
+function setElementText(el, value) {
+  try {
+    el.text = String(value);
+    return true;
+  } catch (err) {
+    if (isSessionDeadError(err)) throw err;
+    logger.warn('Could not set SAP field text', { error: err.message });
+    return false;
+  }
+}
+
 async function byId(session, frags, types = INPUT_TYPES) {
   if (!frags || !frags.length) return null;
   for (const root of roots(session)) {
@@ -195,6 +216,7 @@ async function byId(session, frags, types = INPUT_TYPES) {
     for (const e of els) {
       const t = await ga(e, 'Type', '');
       if (types.has(t)) {
+        if (INPUT_TYPES.has(t) && (await ga(e, 'Changeable', true)) === false) continue;
         const eid = String(await ga(e, 'Id', '')).toLowerCase();
         if (frags.some((f) => eid.includes(f.toLowerCase()))) return e;
       }
@@ -230,14 +252,14 @@ async function rowInputs(session, labelPat) {
 }
 
 async function setField(session, idFrags, labelPat, value, index = 0) {
-  let el = idFrags ? await byId(session, idFrags) : null;
-  if (!el && labelPat) {
+  const el = idFrags ? await byId(session, idFrags) : null;
+  if (el && setElementText(el, value)) return true;
+  if (labelPat) {
     const row = await rowInputs(session, labelPat);
-    el = row.length > index ? row[index] : null;
+    const rowEl = row.length > index ? row[index] : null;
+    if (rowEl && rowEl !== el && setElementText(rowEl, value)) return true;
   }
-  if (!el) return false;
-  el.text = String(value);
-  return true;
+  return false;
 }
 
 async function setCheck(session, idFrags, labelPat, on) {
@@ -314,13 +336,12 @@ async function fillRange(session, lowIds, highIds, labelPat, vFrom, vTo) {
   if (a && b) return true;
   const row = labelPat ? await rowInputs(session, labelPat) : [];
   if (row.length >= 2) {
-    row[0].text = vFrom;
-    row[1].text = vTo;
-    return true;
+    const ok0 = setElementText(row[0], vFrom);
+    const ok1 = setElementText(row[1], vTo);
+    return ok0 || ok1;
   }
   if (row.length === 1) {
-    row[0].text = vFrom;
-    return true;
+    return setElementText(row[0], vFrom);
   }
   return a;
 }

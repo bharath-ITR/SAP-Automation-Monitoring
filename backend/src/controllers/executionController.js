@@ -3,7 +3,7 @@ const TransactionExecution = require('../models/TransactionExecution');
 const ExecutionLog = require('../models/ExecutionLog');
 const Report = require('../models/Report');
 const Screenshot = require('../models/Screenshot');
-const { runAutomation, isAutomationRunning } = require('../services/automationRunner');
+const { runAutomationForSystems, isAutomationRunning } = require('../services/automationRunner');
 const { getLiveState } = require('../services/realtimeService');
 
 async function listExecutions(req, res, next) {
@@ -59,13 +59,14 @@ async function triggerRunNow(req, res, next) {
     if (isAutomationRunning()) {
       return res.status(409).json({ error: 'Automation is already running' });
     }
-    const { systemId, tcodes, phrase } = req.body || {};
+    const { systemId, systemIds, tcodes, phrase } = req.body || {};
 
     // Run asynchronously so HTTP request returns immediately while WebSocket streams progress
-    runAutomation({
+    runAutomationForSystems({
       triggerType: 'manual',
       triggeredBy: req.user?.email || 'admin',
       systemId,
+      systemIds,
       tcodes,
       phrase: phrase || 'today',
     }).catch(() => {});

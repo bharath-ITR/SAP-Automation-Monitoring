@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { sleep, ga, comToArray } = require('./sapConnection');
+const { sleep, ga, comToArray, isSessionDeadError } = require('./sapConnection');
 const { walk } = require('./sapNavigation');
 const logger = require('../utils/logger');
 
@@ -124,7 +124,8 @@ function topWindow(session) {
   for (const n of [3, 2, 1]) {
     try {
       return session.findById(`wnd[${n}]`);
-    } catch {
+    } catch (err) {
+      if (isSessionDeadError(err)) throw err;
       // not open
     }
   }
@@ -186,17 +187,27 @@ class ScreenshotSession {
 
   async grabOne(session, key, label) {
     if (!this.enabled || !this.dir) return false;
-    if (this.items.length >= this.maxShots || this.labels.has(label)) return false;
+    if (this.items.length >= this.maxShots) {
+      logger.warn('Screenshot limit reached; skipping capture', { key, label, maxShots: this.maxShots });
+      return false;
+    }
+    if (this.labels.has(label)) return false;
     this.labels.add(label);
 
     try {
       await sleep(500);
       const wnd = topWindow(session);
+      try {
+        if (wnd.Iconic) wnd.Restore();
+      } catch {
+        // ignore restore errors
+      }
       fs.mkdirSync(this.dir, { recursive: true });
       const seq = this.items.length + 1;
       let filePath = path.join(this.dir, `${this.prefix}${key}_${String(seq).padStart(2, '0')}.png`);
       const ok = grabHardCopy(wnd, filePath);
       if (!ok) {
+        logger.warn('HardCopy unavailable for screenshot', { key, label });
         this.notes.push(`HardCopy unavailable for ${key}: ${label}`);
         return false;
       }
@@ -216,6 +227,7 @@ class ScreenshotSession {
       });
       return true;
     } catch (err) {
+      if (isSessionDeadError(err)) throw err;
       logger.warn('Screenshot capture error', { key, label, error: err.message });
       return false;
     }
@@ -299,7 +311,8 @@ class ScreenshotSession {
     if (full) {
       try {
         plan = await this.scrollPlan(topWindow(session));
-      } catch {
+      } catch (err) {
+        if (isSessionDeadError(err)) throw err;
         plan = null;
       }
     }

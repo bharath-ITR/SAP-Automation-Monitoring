@@ -1,6 +1,6 @@
 const cron = require('node-cron');
 const AutomationConfig = require('../models/AutomationConfig');
-const { runAutomation, isAutomationRunning } = require('../services/automationRunner');
+const { runAutomationForSystems, isAutomationRunning } = require('../services/automationRunner');
 const logger = require('../utils/logger');
 
 let activeTasks = [];
@@ -74,14 +74,18 @@ async function reloadScheduler() {
         return;
       }
 
-      logger.info(`Triggering scheduled automation (${hhmm})`);
+      const targets = freshCfg.systemIds?.length ? freshCfg.systemIds : [null];
+      logger.info(`Triggering scheduled automation (${hhmm})`, {
+        systems: targets.map((s) => s || 'default'),
+      });
       freshCfg.lastTriggeredAt = now;
       freshCfg.nextScheduledAt = computeNextRunDate(freshCfg);
       await freshCfg.save();
 
-      runAutomation({
+      runAutomationForSystems({
         triggerType: 'scheduled',
         triggeredBy: `scheduler (${hhmm})`,
+        systemIds: freshCfg.systemIds,
         tcodes: freshCfg.selectedTcodes,
       }).catch((err) => logger.error('Scheduled automation error', { error: err.message }));
     });

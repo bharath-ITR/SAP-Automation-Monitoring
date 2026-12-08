@@ -12,12 +12,20 @@ async function listTransactions(req, res, next) {
     if (tcode) filter.tcode = tcode.toUpperCase();
     if (status) filter.status = status;
     if (health) filter.healthRating = health;
+    const andFilters = [];
     if (cancelledOnly === 'true') {
-      filter.$or = [{ status: 'Cancelled' }, { 'cancellationInfo.isCancelled': true }, { 'cancellationInfo.cancelledItemsCount': { $gt: 0 } }];
+      andFilters.push({
+        $or: [{ status: 'Cancelled' }, { 'cancellationInfo.isCancelled': true }, { 'cancellationInfo.cancelledItemsCount': { $gt: 0 } }],
+      });
     }
     if (search) {
       const re = new RegExp(search, 'i');
-      filter.$or = [{ tcode: re }, { tcodeName: re }, { summaryText: re }, { errorMessage: re }];
+      andFilters.push({ $or: [{ tcode: re }, { tcodeName: re }, { summaryText: re }, { errorMessage: re }] });
+    }
+    if (andFilters.length === 1) {
+      Object.assign(filter, andFilters[0]);
+    } else if (andFilters.length > 1) {
+      filter.$and = andFilters;
     }
 
     const skip = (Math.max(1, Number(page)) - 1) * Number(limit);

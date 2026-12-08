@@ -1,4 +1,32 @@
-const koffi = require('koffi');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { sea, isSea } = require('../utils/runtimePaths');
+
+let koffi;
+if (process.env.SAP_KOFFI_ROOT) {
+  Object.defineProperty(process, 'resourcesPath', {
+    value: process.env.SAP_KOFFI_ROOT,
+    configurable: true,
+    writable: true,
+  });
+  koffi = require('koffi/indirect');
+} else if (isSea) {
+  const nativeRoot = path.join(os.tmpdir(), 'sap-monitor-native');
+  const destDir = path.join(nativeRoot, 'koffi', `${process.platform}_${process.arch}`);
+  const destFile = path.join(destDir, 'koffi.node');
+  const assetBuf = Buffer.from(sea.getRawAsset('koffi.node'));
+  if (!fs.existsSync(destFile) || fs.statSync(destFile).size !== assetBuf.length) {
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.writeFileSync(destFile, assetBuf);
+  }
+  if (!process.resourcesPath) {
+    process.resourcesPath = nativeRoot;
+  }
+  koffi = require('koffi/indirect');
+} else {
+  koffi = require('koffi');
+}
 
 const ole32 = koffi.load('ole32.dll');
 const oleaut32 = koffi.load('oleaut32.dll');
@@ -356,4 +384,5 @@ function ComObject(progIdOrMoniker) {
 
 module.exports = {
   Object: ComObject,
+  koffi,
 };

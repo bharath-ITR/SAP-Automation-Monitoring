@@ -1,8 +1,9 @@
 const winston = require('winston');
 const path = require('path');
 const fs = require('fs');
+const { isPackaged, appBaseDir } = require('./runtimePaths');
 
-const logDir = path.resolve(__dirname, '../../logs');
+const logDir = path.join(appBaseDir, 'logs');
 fs.mkdirSync(logDir, { recursive: true });
 
 const redactFormat = winston.format((info) => {
@@ -36,7 +37,7 @@ const logger = winston.createLogger({
   ],
 });
 
-if (process.env.NODE_ENV !== 'production') {
+if (process.env.NODE_ENV !== 'production' || isPackaged) {
   logger.add(
     new winston.transports.Console({
       format: winston.format.combine(

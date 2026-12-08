@@ -1,19 +1,41 @@
 const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
+const { sea, isSea, isPackaged, appBaseDir } = require('../utils/runtimePaths');
 
-// Load backend/.env first, then fallback to parent sap_agent.env if present
-const backendEnv = path.resolve(__dirname, '../../.env');
-const legacyEnv = path.resolve(__dirname, '../../../../sap_agent.env');
+// Load external .env / config.env next to executable (highest priority), then embedded SEA .env fallback
+const backendEnv = path.join(appBaseDir, '.env');
+const altConfigEnv = path.join(appBaseDir, 'config.env');
+const legacyEnv = isPackaged
+  ? path.join(appBaseDir, 'sap_agent.env')
+  : path.resolve(__dirname, '../../../../sap_agent.env');
 
 if (fs.existsSync(backendEnv)) {
   dotenv.config({ path: backendEnv });
+}
+if (fs.existsSync(altConfigEnv)) {
+  dotenv.config({ path: altConfigEnv, override: false });
+}
+if (isSea) {
+  try {
+    const rawEmbedded = sea.getAsset('embedded.env', 'utf8');
+    const parsed = dotenv.parse(rawEmbedded);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (process.env[key] === undefined) {
+        process.env[key] = value;
+      }
+    }
+  } catch {
+    // no embedded.env asset present
+  }
+} else if (process.env.SAP_EMBEDDED_ENV_PATH && fs.existsSync(process.env.SAP_EMBEDDED_ENV_PATH)) {
+  dotenv.config({ path: process.env.SAP_EMBEDDED_ENV_PATH, override: false });
 }
 if (fs.existsSync(legacyEnv)) {
   dotenv.config({ path: legacyEnv, override: false });
 }
 
-const rootDir = path.resolve(__dirname, '../..');
+const rootDir = appBaseDir;
 const outputDir = path.isAbsolute(process.env.OUTPUT_DIR || '')
   ? process.env.OUTPUT_DIR
   : path.resolve(rootDir, process.env.OUTPUT_DIR || 'output');

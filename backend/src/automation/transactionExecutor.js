@@ -1,4 +1,5 @@
 const { recover, clearPopups } = require('./sapNavigation');
+const { isSessionAlive } = require('./sapConnection');
 const { detectGuiCancellation } = require('./cancellationDetector');
 const { TRANSACTION_REGISTRY } = require('./transactions');
 const { enrichFindings } = require('./errorKnowledge');
@@ -33,6 +34,9 @@ async function executeTransaction({ key, session, phrase, dateFmt, shots, onLog 
     await clearPopups(session);
     try {
       result = await mod.run({ session, phrase, dateFmt, shots, log });
+      if (!isSessionAlive(session)) {
+        throw new Error('SAP GUI session disconnected during transaction (Unknown name: findById)');
+      }
       const guiCancel = detectGuiCancellation(session);
       if (guiCancel.isCancelled) {
         cancellationInfo = guiCancel;

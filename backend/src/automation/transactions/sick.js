@@ -10,6 +10,10 @@ async function run({ session, shots, log }) {
   await sleep(1500);
 
   let lines = await readLines(session);
+  if (!lines.length) {
+    await sleep(1500);
+    lines = await readLines(session);
+  }
   await shots.snap(session, 'SICK result', true);
   const text = lines.join('\n');
 

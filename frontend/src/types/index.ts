@@ -189,6 +189,7 @@ export interface ScheduleConfig {
   daysOfWeek: number[];
   startDate: string | null;
   endDate: string | null;
+  systemIds?: string[];
   selectedTcodes: string[];
   screenshotsEnabled: boolean;
   shotPages: number;
